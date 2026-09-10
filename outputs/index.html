@@ -915,7 +915,7 @@
           <button id="addBtn" class="primary" title="후보 추가">＋</button>
           <button id="checklistBtn" title="한셀 체크리스트">체크</button>
           <button id="shareBtn" title="공유/백업">공유</button>
-          <button id="cloudBtn" title="Supabase 저장">서버</button>
+          <button id="cloudBtn" title="Firebase 저장">서버</button>
           <button id="exportBtn" title="파일 저장">저장</button>
         </div>
         <div id="cloudStatus" class="cloud-status">로컬 저장</div>
@@ -1023,21 +1023,10 @@
 
   <div id="cloudModal" class="share-box" role="dialog" aria-modal="true">
     <div class="modal">
-      <h2>Supabase 저장</h2>
-      <p class="subtitle">Supabase 프로젝트 URL과 anon public key를 넣으면 지금 로컬 데이터를 서버에 저장하고, 이후 수정할 때마다 같은 서버 데이터로 덮어씁니다.</p>
-      <div class="settings-grid">
-        <label>
-          Supabase URL
-          <input id="supabaseUrlInput" placeholder="https://프로젝트.supabase.co">
-        </label>
-        <label>
-          Anon public key
-          <input id="supabaseKeyInput" placeholder="eyJ...">
-        </label>
-      </div>
+      <h2>Firebase 저장</h2>
+      <p class="subtitle">이 웹은 Firebase Firestore의 wedding_planner / daeyeon-wedding 문서에 저장됩니다. 휴대폰에서도 같은 주소로 열면 같은 데이터를 불러옵니다.</p>
       <div class="actions">
         <button id="saveCloudSettingsBtn" class="primary">현재 데이터 서버에 저장</button>
-        <button id="clearCloudSettingsBtn" class="warn">로컬 저장만 사용</button>
         <button id="closeCloudBtn">닫기</button>
       </div>
     </div>
@@ -1057,7 +1046,6 @@
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script>
     const DEFAULT_CHECK_ITEMS = [
       "기본 - 웨딩홀",
@@ -1140,11 +1128,17 @@
     const GEOCODE_CACHE_KEY = "wedding-venue-geocode-cache-v1";
     const BUDGET_STORAGE_KEY = "mongtol-wedding-budget-v1";
     const CALENDAR_STORAGE_KEY = "mongtol-wedding-calendar-v1";
-    const SUPABASE_SETTINGS_KEY = "wedding-venue-supabase-settings-v1";
-    const SUPABASE_URL = "https://ljzrfhvbtghvuvbfekxz.supabase.co";
-    const SUPABASE_ANON_KEY = "sb_publishable_fUUe6G2VF-FpnKzNgQNXgg_N_s27oNP";
-    const SUPABASE_TABLE = "wedding_planner_state";
-    const SUPABASE_STATE_ID = "daeyeon-wedding";
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyBKQHW6s63_7gsF_WFAJbNsj12gqCwS4VM",
+      authDomain: "wedding-7ff0c.firebaseapp.com",
+      projectId: "wedding-7ff0c",
+      storageBucket: "wedding-7ff0c.firebasestorage.app",
+      messagingSenderId: "649283371334",
+      appId: "1:649283371334:web:498d506d872269c7da2547",
+      measurementId: "G-ZS5WHG4XDF"
+    };
+    const FIREBASE_COLLECTION = "wedding_planner";
+    const FIREBASE_STATE_ID = "daeyeon-wedding";
     const money = new Intl.NumberFormat("ko-KR");
     let CHECK_ITEMS = loadChecklist();
     let venues = loadVenues();
@@ -1156,7 +1150,6 @@
     let editingCalendarId = null;
     let cardPointerDrag = null;
     let suppressCardClick = false;
-    let supabaseClient = null;
     let cloudSaveTimer = null;
     let cloudKnownUpdatedAt = "";
     let cloudSaveBlocked = false;
@@ -1182,8 +1175,6 @@
       import: document.getElementById("importBtn"),
       closeShare: document.getElementById("closeShareBtn"),
       cloudModal: document.getElementById("cloudModal"),
-      supabaseUrl: document.getElementById("supabaseUrlInput"),
-      supabaseKey: document.getElementById("supabaseKeyInput"),
       saveCloudSettings: document.getElementById("saveCloudSettingsBtn"),
       clearCloudSettings: document.getElementById("clearCloudSettingsBtn"),
       closeCloud: document.getElementById("closeCloudBtn"),
@@ -1593,96 +1584,67 @@
       el.className = `cloud-status ${type}`.trim();
     }
 
-    function normalizeSupabaseUrl(value) {
-      const raw = String(value || "").trim();
-      if (!raw) return "";
-      try {
-        const parsed = new URL(raw);
-        return parsed.hostname.endsWith(".supabase.co") ? parsed.origin : "";
-      } catch (error) {
-        return "";
-      }
-    }
-
     function readCloudSettings() {
-      try {
-        const saved = JSON.parse(localStorage.getItem(SUPABASE_SETTINGS_KEY) || "{}");
-        const savedUrl = normalizeSupabaseUrl(saved.url);
-        const defaultUrl = normalizeSupabaseUrl(SUPABASE_URL);
-        return {
-          url: savedUrl || defaultUrl,
-          key: String(saved.key || SUPABASE_ANON_KEY || "").trim()
-        };
-      } catch (error) {
-        console.warn(error);
-        return {
-          url: normalizeSupabaseUrl(SUPABASE_URL),
-          key: SUPABASE_ANON_KEY
-        };
-      }
-    }
-
-    function writeCloudSettings(settings) {
-      const url = normalizeSupabaseUrl(settings.url);
-      localStorage.setItem(SUPABASE_SETTINGS_KEY, JSON.stringify({
-        url,
-        key: settings.key.trim()
-      }));
-      supabaseClient = null;
+      return FIREBASE_CONFIG;
     }
 
     function clearCloudSettings() {
-      localStorage.removeItem(SUPABASE_SETTINGS_KEY);
-      supabaseClient = null;
       setCloudStatus("로컬 저장");
     }
 
     function cloudConfigured() {
       const settings = readCloudSettings();
-      return settings.url.startsWith("https://") && settings.url.includes(".supabase.co") && settings.key.length > 20;
+      return Boolean(settings.apiKey && settings.projectId);
     }
 
-    function cloudHeaders(extra = {}) {
-      const { key } = readCloudSettings();
+    function firestoreDocumentUrl() {
+      const { apiKey, projectId } = readCloudSettings();
+      const path = `${FIREBASE_COLLECTION}/${FIREBASE_STATE_ID}`;
+      return `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${path}?key=${apiKey}`;
+    }
+
+    function firebaseErrorText(errorBody, fallback) {
+      try {
+        const parsed = JSON.parse(errorBody);
+        return parsed.error?.message || fallback;
+      } catch (error) {
+        return errorBody || fallback;
+      }
+    }
+
+    function parseCloudDocument(document) {
+      const fields = document?.fields || {};
+      const rawPayload = fields.payload?.stringValue || "{}";
       return {
-        apikey: key,
-        Authorization: `Bearer ${key}`,
-        ...extra
+        payload: JSON.parse(rawPayload),
+        updated_at: fields.updated_at?.timestampValue || fields.updated_at?.stringValue || ""
       };
     }
 
     async function readCloudRow() {
       if (!cloudConfigured()) return { data: null, error: null };
-      const { url } = readCloudSettings();
-      const endpoint = `${url}/rest/v1/${SUPABASE_TABLE}?id=eq.${encodeURIComponent(SUPABASE_STATE_ID)}&select=payload,updated_at`;
       try {
-        const response = await fetch(endpoint, { headers: cloudHeaders() });
-        if (!response.ok) throw new Error(await response.text() || response.statusText);
-        const rows = await response.json();
-        return { data: rows[0] || null, error: null };
+        const response = await fetch(firestoreDocumentUrl());
+        if (response.status === 404) return { data: null, error: null };
+        if (!response.ok) throw new Error(firebaseErrorText(await response.text(), response.statusText));
+        return { data: parseCloudDocument(await response.json()), error: null };
       } catch (error) {
         return { data: null, error };
       }
     }
 
     async function writeCloudRow(payload, updatedAt) {
-      if (!cloudConfigured()) return { error: new Error("Supabase 설정이 없습니다.") };
-      const { url } = readCloudSettings();
-      const endpoint = `${url}/rest/v1/${SUPABASE_TABLE}?on_conflict=id`;
+      if (!cloudConfigured()) return { error: new Error("Firebase 설정이 없습니다.") };
       try {
-        const response = await fetch(endpoint, {
-          method: "POST",
-          headers: cloudHeaders({
-            "Content-Type": "application/json",
-            Prefer: "resolution=merge-duplicates,return=minimal"
-          }),
-          body: JSON.stringify({
-            id: SUPABASE_STATE_ID,
-            payload,
-            updated_at: updatedAt
-          })
+        const response = await fetch(firestoreDocumentUrl(), {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ fields: {
+            payload: { stringValue: JSON.stringify(payload) },
+            updated_at: { timestampValue: updatedAt }
+          }})
         });
-        if (!response.ok) throw new Error(await response.text() || response.statusText);
+        if (!response.ok) throw new Error(firebaseErrorText(await response.text(), response.statusText));
         return { error: null };
       } catch (error) {
         return { error };
@@ -1736,6 +1698,11 @@
       return true;
     }
 
+    function hasLocalSavedPlanning() {
+      return [STORAGE_KEY, BUDGET_STORAGE_KEY, CALENDAR_STORAGE_KEY, CHECKLIST_STORAGE_KEY]
+        .some(key => localStorage.getItem(key) !== null);
+    }
+
     async function loadCloudState() {
       if (!cloudConfigured()) {
         setCloudStatus("로컬 저장");
@@ -1755,8 +1722,10 @@
         cloudSaveBlocked = false;
         render();
         setCloudStatus(`서버 저장됨 · ${new Date(data.updated_at).toLocaleString("ko-KR")}`, "ok");
-      } else {
+      } else if (hasLocalSavedPlanning()) {
         await saveCloudState(true);
+      } else {
+        setCloudStatus("서버 데이터 없음 · 기존 기기에서 서버 저장을 눌러주세요", "warn");
       }
     }
 
@@ -1809,26 +1778,17 @@
     }
 
     function openCloudSettings() {
-      const settings = readCloudSettings();
-      els.supabaseUrl.value = settings.url;
-      els.supabaseKey.value = settings.key;
       els.cloudModal.classList.add("open");
-      els.supabaseUrl.focus();
     }
 
     async function connectCloudAndUploadLocal() {
-      const settings = {
-        url: els.supabaseUrl.value.trim(),
-        key: els.supabaseKey.value.trim()
-      };
-      if (!settings.url.startsWith("https://") || settings.key.length <= 20) {
-        alert("Supabase URL과 anon public key를 확인해주세요.");
+      if (!cloudConfigured()) {
+        alert("Firebase 설정을 확인해주세요.");
         return;
       }
-      writeCloudSettings(settings);
       els.cloudModal.classList.remove("open");
       setCloudStatus("현재 로컬 데이터를 서버에 저장 중...", "warn");
-      await saveCloudState();
+      await saveCloudState(true);
     }
 
     function selectedVenue() {
@@ -2652,7 +2612,7 @@
     els.import.addEventListener("click", importData);
     els.closeCloud.addEventListener("click", () => els.cloudModal.classList.remove("open"));
     els.saveCloudSettings.addEventListener("click", connectCloudAndUploadLocal);
-    els.clearCloudSettings.addEventListener("click", () => {
+    els.clearCloudSettings?.addEventListener("click", () => {
       clearCloudSettings();
       els.cloudModal.classList.remove("open");
     });
